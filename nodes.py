@@ -57,6 +57,29 @@ def load_model(model_path: str, attention: str, dtype: torch.dtype, offload_devi
     model.language_model.tie_weights()
     model = model.eval().to(dtype).to(offload_device)
 
+    # Transformers 5.x silently strips generation params from model configs.
+    # Restore them on the language model's generation_config so generate() works correctly.
+    from transformers import GenerationConfig
+    text_cfg = config.text_config
+    gen_config_path = os.path.join(model_path, "generation_config.json")
+    if os.path.exists(gen_config_path):
+        model.language_model.generation_config = GenerationConfig.from_pretrained(model_path)
+    else:
+        model.language_model.generation_config = GenerationConfig()
+    # These are defined in Florence2LanguageConfig but not propagated to GenerationConfig
+    gen_cfg = model.language_model.generation_config
+    if gen_cfg.forced_bos_token_id is None and getattr(text_cfg, 'forced_bos_token_id', None) is not None:
+        gen_cfg.forced_bos_token_id = text_cfg.forced_bos_token_id
+    if gen_cfg.forced_eos_token_id is None and getattr(text_cfg, 'forced_eos_token_id', None) is not None:
+        gen_cfg.forced_eos_token_id = text_cfg.forced_eos_token_id
+    if gen_cfg.no_repeat_ngram_size == 0 and getattr(text_cfg, 'no_repeat_ngram_size', 0) > 0:
+        gen_cfg.no_repeat_ngram_size = text_cfg.no_repeat_ngram_size
+    if gen_cfg.decoder_start_token_id is None and getattr(text_cfg, 'decoder_start_token_id', None) is not None:
+        gen_cfg.decoder_start_token_id = text_cfg.decoder_start_token_id
+    gen_cfg.bos_token_id = text_cfg.bos_token_id
+    gen_cfg.eos_token_id = text_cfg.eos_token_id
+    gen_cfg.pad_token_id = text_cfg.pad_token_id
+
     # Create image processor
     image_processor = CLIPImageProcessor(
         do_resize=True,
